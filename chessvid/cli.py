@@ -96,7 +96,7 @@ def cmd_plan(args) -> int:
     timeline = plan.render(args.out, workdir, use_tts=not args.silent,
                            audio_dir=args.audio_dir,
                            eval_bar=True if args.eval_bar else plan.meta.get("eval_bar", False),
-                           layout=layout, **render_kwargs)
+                           layout=layout, jobs=args.jobs, cache_dir=args.cache_dir, **render_kwargs)
     print(json.dumps({"path": args.out, "layout": layout, "segments": len(timeline),
                       "seconds": timeline[-1]["end"] if timeline else 0,
                       "chapters": os.path.join(workdir, "chapters.txt")},
@@ -148,6 +148,10 @@ def main(argv=None) -> int:
     pl.add_argument("--audio-dir", default=None,
                     help="reuse seg{i}.mp3 narration from a previous render")
     pl.add_argument("--workdir", default="")
+    pl.add_argument("--jobs", type=int, default=1,
+                    help="segment rendering processes (default: 1; >1 enables render cache)")
+    pl.add_argument("--cache-dir", default=None,
+                    help="lossless segment visual cache (default for >1 jobs: workdir/segment-cache)")
     pl.add_argument("--eval-bar", action="store_true")
     pl.add_argument("--eval-depth", type=int, default=None,
                     help="default: plan meta eval_depth, else 16")
@@ -156,6 +160,8 @@ def main(argv=None) -> int:
     pl.set_defaults(fn=cmd_plan)
 
     args = p.parse_args(argv)
+    if args.cmd == "plan" and args.jobs < 1:
+        p.error("--jobs must be at least one")
     return args.fn(args)
 
 

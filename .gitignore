@@ -8,3 +8,5 @@ eval-cache.json
 *.gif
 !docs/assets/*.gif
 .DS_Store
+eval-cache-*.json
+segment-cache/

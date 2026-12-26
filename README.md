@@ -61,6 +61,35 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./chessvid.sh plan examples/rodrigue-plan.json --eval-bar --layout vertical --out full-vertical.mp4
 ```
 
+### Parallel rendering and segment cache
+
+```bash
+./chessvid.sh plan examples/rodrigue-plan.json --silent --jobs 4 --out full.mp4
+```
+
+`--jobs N` renders segment visuals in up to N independent processes. The default
+is one process; specifying more than one automatically creates a lossless visual
+cache in the render work directory (`segment-cache/`). Specify `--cache-dir DIR`
+to share the cache between work directories or to use it with one job. Use a
+trusted local cache directory: it contains compressed rendered board/caption
+frames and should not be shared publicly. Delete it if you want to free disk
+space. The cache uses segment content, resolved positions, actual audio, render
+options, fonts, code and evaluator inputs; only missing or changed segments are
+redrawn. Narration is cached by content in the same directory while audio synthesis,
+evaluation and final encoding stay ordered in the parent process. The global progress bar and audio-driven teacher animation are
+composited during the final encode, so a change in one segment's duration does
+not require redrawing otherwise unchanged segments. Changing segment order may
+invalidate affected entries because the segment number is visible; a move edit
+also invalidates downstream entries whose starting position changes. Evaluation
+caches are tied to the Stockfish executable content and depth. The final
+MP4 is always encoded again; speedups vary with CPU, media and cache hit rate.
+
+The narration cache also includes the configured TTS command and local backend
+files. If a hosted TTS service/voice or an indirectly loaded backend resource
+changes without changing its command or supplied voice, set
+`CHESSVID_TTS_CACHE_VERSION` to a new value to invalidate it.
+
+
 `pip install .` also works and provides a `chessvid` console command.
 
 ## Data formats
