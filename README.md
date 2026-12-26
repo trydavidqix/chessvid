@@ -109,6 +109,27 @@ Design rules, learned the hard way:
 - Stockfish is found via `$CHESSVID_STOCKFISH`, `PATH`, or common install
   locations.
 
+### Best-move comparison
+
+Pass `--best-move-arrow` to `clip` or `segment` to compare each played move
+with Stockfish's best move from the position **before** it is played:
+
+```bash
+./chessvid.sh clip --moves "a2a3 e7e5" --best-move-arrow --eval-depth 16 --out compare.gif
+./chessvid.sh segment examples/nd5-segment.json --silent --best-move-arrow --out compare.mp4
+```
+
+The played move is red and the engine's best move blue. The hold before the
+move shows both arrows and a comparison label (inside the notation chip for
+segments). `White Δ` is the change in White's evaluation in pawns, after minus
+before, using the same depth. A change involving mate displays the score
+transition instead of a numeric pawn delta. No comparison is shown when the
+played move matches the best move or Stockfish has no principal variation.
+The arrows disappear when the piece starts moving, and the final board still
+follows the exact played moves. A final-position PNG does not show the
+pre-move comparison. `--eval-bar` remains independently optional; if both
+flags are set, one evaluation per position supplies both overlays.
+
 ## Narration (TTS)
 
 TTS is pluggable. Set a command template; narration text arrives on stdin:

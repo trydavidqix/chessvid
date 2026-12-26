@@ -105,12 +105,12 @@ def render_clip(start: chess.Board, move_strs: list[str], out_path: str,
                 highlights=(), arrows=(), move_seconds: float = 0.7,
                 hold_start: float = 0.8, hold_end: float = 1.2,
                 eval_bar: bool = False, eval_depth: int = 16,
-                eval_cache: str | None = None) -> dict:
+                eval_cache: str | None = None, best_move_arrow: bool = False) -> dict:
     """Render a board-only animation. Format by extension: .gif / .mp4 / .webp / .png
     (.png = final position still). Returns {path, frames, seconds, sans}."""
     anim, _final = resolve_moves(start, move_strs)
     scores = None
-    if eval_bar:
+    if eval_bar or best_move_arrow:
         from .eval import Evaluator
         boards, work = [start.copy()], start.copy()
         for mv in anim:
@@ -118,6 +118,11 @@ def render_clip(start: chess.Board, move_strs: list[str], out_path: str,
             boards.append(work.copy())
         with Evaluator(depth=eval_depth, cache_path=eval_cache) as ev:
             scores = ev.evaluate_positions(boards)
+    comparisons = []
+    if best_move_arrow and not out_path.lower().endswith(".png"):
+        from .eval import compare_moves
+        comparisons = compare_moves(start, [mv.uci for mv in anim], scores)
+    reserve_comparison = any(comparisons)
     is_gif = out_path.lower().endswith((".gif", ".webp"))
     fps = fps or (12 if is_gif else 24)
     sq = size // 8
@@ -128,16 +133,22 @@ def render_clip(start: chess.Board, move_strs: list[str], out_path: str,
     for idx, st in enumerate(states):
         last = idx == len(states) - 1
         eval_arg = None
-        if scores is not None:
+        if eval_bar:
             if st.anim_step >= 0:
                 a, b = scores[st.anim_step], scores[st.anim_step + 1]
                 frac = a.win_prob + (b.win_prob - a.win_prob) * ease(st.anim_prog)
                 eval_arg = (frac, b.label if st.anim_prog > 0.5 else a.label)
             else:
                 eval_arg = scores[min(st.step, len(scores) - 1)]
+        comparison = comparisons[st.step] if not st.moving and st.step < len(comparisons) else None
+        frame_arrows = arrows if last or not st.moving else ()
+        if comparison is not None:
+            # Comparison colours replace any duplicate manually supplied arrows.
+            frame_arrows = [a for a in frame_arrows if "".join(a) not in
+                            (comparison.played[:4], comparison.best[:4])]
         img = render_board_only(st.board_dict, size=size, highlights=highlights,
-                                arrows=arrows if last or not st.moving else (),
-                                label=label, eval_score=eval_arg)
+                                arrows=frame_arrows, label=label, eval_score=eval_arg,
+                                comparison=comparison, reserve_comparison=reserve_comparison)
         if st.moving:
             draw_moving(img, (bar_w, 0), sq, st.moving, highlights=highlights)
         frames.append(img.convert("RGB"))

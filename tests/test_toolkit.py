@@ -245,6 +245,143 @@ def test_eval_label_near_zero():
 
 
 
+def test_best_move_comparison_scores():
+    from chessvid.eval import EvalScore, compare_moves
+    board = chess.Board()
+    scores = [EvalScore(cp=40, depth=9, bestmove="d2d4"),
+              EvalScore(cp=10, depth=9, bestmove="c7c5"),
+              EvalScore(cp=60, depth=9)]
+    moves = ["e2e4", "e7e5"]
+    white, black = compare_moves(board, moves, scores)
+    assert (white.played, white.best) == ("e2e4", "d2d4")
+    assert white.text == "Played e4 | Best d4 | White Δ -0.3"
+    assert black.text == "Played e5 | Best c5 | White Δ +0.5"
+    assert board.fen() == chess.STARTING_FEN
+    scores[0].bestmove = "e2e4"
+    scores[1].bestmove = ""
+    assert compare_moves(board, moves, scores) == [None, None]
+    scores[0].bestmove = "d2d4"
+    scores[0].mate = 3
+    comparison, _ = compare_moves(board, moves, scores)
+    assert comparison.text.endswith("White M3 → +0.1")
+    scores[0].depth = 8
+    try:
+        compare_moves(board, moves, scores)
+        raise AssertionError("expected a depth mismatch to fail")
+    except ValueError as exc:
+        assert "depth" in str(exc)
+
+    promotion = chess.Board("7k/P7/8/8/8/8/8/7K w - - 0 1")
+    alternatives = compare_moves(promotion, ["a7a8r"], [
+        EvalScore(cp=900, depth=9, bestmove="a7a8q"), EvalScore(cp=500, depth=9)])
+    assert alternatives[0].played == "a7a8r" and alternatives[0].best == "a7a8q"
+    assert "a8=R+" in alternatives[0].text and "a8=Q+" in alternatives[0].text
+
+
+class _ComparisonEvaluator:
+    def __init__(self, depth, cache_path=None):
+        assert depth == 9
+        self.depth = depth
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def evaluate_positions(self, boards):
+        from chessvid.eval import EvalScore
+        assert [b.peek().uci() if b.move_stack else "" for b in boards] == ["", "e2e4"]
+        return [EvalScore(cp=40, depth=self.depth, bestmove="d2d4"),
+                EvalScore(cp=10, depth=self.depth)]
+
+
+def _has_blue_arrow(image, origin=(0, 0), sq=40):
+    # The midpoint of d2 -> d4 is d3, an empty square in these positions.
+    from chessvid.render import cell_center
+    x, y = cell_center(origin, sq, 3, 2)
+    r, g, b = image.convert("RGB").getpixel((x, y))
+    return b > r + 30 and b > g + 10
+
+
+def test_clip_best_move_arrow():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from PIL import Image
+    from chessvid.cli import main
+    from chessvid.clip import render_clip
+    with tempfile.TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "comparison.gif")
+        args = ["clip", "--moves", "e2e4", "--size", "320", "--fps", "6",
+                "--best-move-arrow", "--eval-depth", "9", "--out", path]
+        with patch("chessvid.eval.Evaluator", _ComparisonEvaluator):
+            assert main(args) == 0
+        with Image.open(path) as gif:
+            assert _has_blue_arrow(gif), "best arrow missing before the move"
+            gif.seek(gif.n_frames - 1)
+            assert not _has_blue_arrow(gif), "stale best arrow after the move"
+            assert gif.width == 320, "best arrow alone should not enable the eval bar"
+        plain = str(Path(tmp) / "plain.gif")
+        with patch("chessvid.eval.Evaluator", side_effect=AssertionError("unexpected engine")):
+            render_clip(chess.Board(), ["e2e4"], plain, fps=6, size=320)
+        with Image.open(plain) as gif:
+            assert gif.size == (320, 320)
+            assert not _has_blue_arrow(gif)
+        # Matching best moves must not create even a coloured comparison band.
+        from chessvid.eval import EvalScore
+        with patch.object(_ComparisonEvaluator, "evaluate_positions", return_value=[
+                EvalScore(cp=40, depth=9, bestmove="e2e4"), EvalScore(cp=35, depth=9)]):
+            with patch("chessvid.eval.Evaluator", _ComparisonEvaluator):
+                same = str(Path(tmp) / "same.gif")
+                render_clip(chess.Board(), ["e2e4"], same, fps=6, size=320,
+                            best_move_arrow=True, eval_depth=9)
+        with Image.open(same) as gif:
+            assert gif.size == (320, 320)
+            assert not _has_blue_arrow(gif)
+
+
+def test_segment_best_move_arrow():
+    import json
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from PIL import Image
+    from chessvid.cli import main
+    from chessvid.render import get_layout
+    from chessvid.segment import render_segments, resolve_segment
+    seg = Segment(title="Comparison", notation="1.e4", moves=["e2e4"])
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = Path(tmp) / "segment.json"
+        spec.write_text(json.dumps(seg.to_dict()))
+        out = str(Path(tmp) / "segment.mp4")
+        with patch("chessvid.cli.render_segments", return_value=[]) as render:
+            assert main(["segment", str(spec), "--silent", "--out", out,
+                         "--best-move-arrow", "--eval-depth", "9"]) == 0
+            assert render.call_args.kwargs["best_move_arrow"]
+            assert render.call_args.kwargs["eval_depth"] == 9
+        if not shutil.which("ffmpeg"):
+            print("skip: no ffmpeg for segment comparison render")
+            return
+        rs = resolve_segment(seg, chess.Board())
+        with patch("chessvid.eval.Evaluator", _ComparisonEvaluator):
+            timeline = render_segments([rs], out, str(Path(tmp) / "work"), fps=5,
+                                       use_tts=False, teacher=False, best_move_arrow=True,
+                                       eval_depth=9)
+        assert timeline[0]["notation"] == seg.notation == "1.e4"
+        assert timeline[0]["evals"] == ["+0.4", "+0.1"]
+        lay = get_layout()
+        for name, args, expected in (("first", [], True), ("final", ["-ss", "3.4"], False)):
+            frame = str(Path(tmp) / (name + ".png"))
+            subprocess.run(["ffmpeg", "-y", "-v", "error", *args, "-i", out,
+                            "-frames:v", "1", frame], check=True)
+            with Image.open(frame) as img:
+                assert img.size == (lay.width, lay.height)
+                assert _has_blue_arrow(img, lay.board_origin, lay.sq) == expected
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

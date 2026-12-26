@@ -54,7 +54,8 @@ def cmd_clip(args) -> int:
     result = render_clip(board, moves, args.out, fps=args.fps, size=args.size,
                          label=args.label, highlights=highlights,
                          arrows=arrows, move_seconds=args.move_seconds,
-                         eval_bar=args.eval_bar, eval_depth=args.eval_depth)
+                         eval_bar=args.eval_bar, eval_depth=args.eval_depth,
+                         best_move_arrow=args.best_move_arrow)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
@@ -68,7 +69,7 @@ def cmd_segment(args) -> int:
     timeline = render_segments([rs], args.out, workdir, use_tts=not args.silent,
                                teacher=not args.no_teacher,
                                eval_bar=args.eval_bar, eval_depth=args.eval_depth,
-                               layout=args.layout)
+                               layout=args.layout, best_move_arrow=args.best_move_arrow)
     print(json.dumps({"path": args.out, "layout": args.layout,
                       "timeline": timeline}, ensure_ascii=False))
     return 0
@@ -123,6 +124,8 @@ def main(argv=None) -> int:
     c.add_argument("--move-seconds", type=float, default=0.7)
     c.add_argument("--eval-bar", action="store_true", help="Stockfish eval bar")
     c.add_argument("--eval-depth", type=int, default=16)
+    c.add_argument("--best-move-arrow", action="store_true",
+                   help="compare played and Stockfish best moves before the animation")
     c.set_defaults(fn=cmd_clip)
 
     s = sub.add_parser("segment", help="Layer 2: one explained segment MP4")
@@ -133,6 +136,8 @@ def main(argv=None) -> int:
     s.add_argument("--workdir", default="")
     s.add_argument("--eval-bar", action="store_true")
     s.add_argument("--eval-depth", type=int, default=16)
+    s.add_argument("--best-move-arrow", action="store_true",
+                   help="compare played and Stockfish best moves before the animation")
     s.add_argument("--layout", choices=("horizontal", "vertical"), default="horizontal",
                    help="16:9 horizontal (1280x720) or 9:16 vertical (1080x1920)")
     s.set_defaults(fn=cmd_segment)

@@ -69,6 +69,42 @@ class EvalScore:
                    checkmate=d.get("checkmate", False))
 
 
+@dataclass(frozen=True)
+class MoveComparison:
+    played: str  # UCI, including a promotion suffix when present
+    best: str
+    text: str
+
+
+def compare_moves(start: chess.Board, moves: list[str],
+                  scores: list[EvalScore]) -> list[MoveComparison | None]:
+    """Use the pre-move PV and consecutive same-depth White evaluations.
+
+    Mate scores have no pawn-valued delta, so show the score transition instead.
+    Only the *played* move changes the board; the alternative is an annotation.
+    """
+    if len(scores) != len(moves) + 1 or len({s.depth for s in scores}) != 1:
+        raise ValueError("move comparison requires one same-depth score per position")
+    board = start.copy()
+    comparisons = []
+    for uci, before, after in zip(moves, scores, scores[1:]):
+        played = board.parse_uci(uci)
+        best = board.parse_uci(before.bestmove) if before.bestmove else None
+        comparison = None
+        if best and best != played:
+            if before.mate is None and after.mate is None and \
+                    before.cp is not None and after.cp is not None:
+                delta = (after.cp - before.cp) / 100
+                change = f"White Δ {delta:+.1f}" if round(delta, 1) else "White Δ 0.0"
+            else:
+                change = f"White {before.label} → {after.label}"
+            text = f"Played {board.san(played)} | Best {board.san(best)} | {change}"
+            comparison = MoveComparison(played.uci(), best.uci(), text)
+        comparisons.append(comparison)
+        board.push(played)
+    return comparisons
+
+
 class Evaluator:
     """One Stockfish process, reused across positions, with a JSON cache."""
 

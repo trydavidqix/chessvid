@@ -56,6 +56,7 @@ class Theme:
 
 
 DEFAULT_THEME = Theme()
+BEST_MOVE_COLOR = (38, 101, 220)
 _font_cache: dict = {}
 
 
@@ -87,20 +88,30 @@ def draw_piece(d: ImageDraw.ImageDraw, piece: str, cx: float, cy: float, sq: int
                stroke_width=max(1, sq // 40), stroke_fill=(245, 245, 245))
 
 
-def draw_arrow(img: Image.Image, origin, sq, frm: str, to: str, theme=DEFAULT_THEME):
+def draw_arrow(img: Image.Image, origin, sq, frm: str, to: str, theme=DEFAULT_THEME,
+               *, color=None, width=None):
     ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
     x1, y1 = cell_center(origin, sq, *sq_xy(frm))
     x2, y2 = cell_center(origin, sq, *sq_xy(to))
     ang = math.atan2(y2 - y1, x2 - x1)
-    width = max(6, sq // 6)
+    width = max(6, sq // 6) if width is None else width
     x2s, y2s = x2 - sq * 0.32 * math.cos(ang), y2 - sq * 0.32 * math.sin(ang)
-    color = theme.accent + (215,)
+    color = (theme.accent if color is None else color) + (215,)
     d.line([x1, y1, x2s, y2s], fill=color, width=width)
     for da in (2.65, -2.65):
         d.line([x2, y2, x2 + sq * 0.42 * math.cos(ang + da),
                 y2 + sq * 0.42 * math.sin(ang + da)], fill=color, width=width)
     img.alpha_composite(ov)
+
+
+def draw_move_comparison(img, origin, sq, comparison, theme=DEFAULT_THEME):
+    """Red played arrow, narrower blue best arrow. Both refer to the current board."""
+    draw_arrow(img, origin, sq, comparison.played[:2], comparison.played[2:4], theme)
+    # The narrower stroke keeps the played colour visible even on shared paths
+    # (including two promotions on the same origin and destination squares).
+    draw_arrow(img, origin, sq, comparison.best[:2], comparison.best[2:4], theme,
+               color=BEST_MOVE_COLOR, width=max(3, sq // 11))
 
 
 def draw_board(img: Image.Image, board_dict: dict, origin=(36, 36), sq: int = 81,
@@ -293,7 +304,7 @@ def _wrap_tokens(d, text: str, fnt, max_w: int) -> list[str]:
 def render_lesson_base(seg, board_dict, seg_idx: int, total: int,
                        kicker: str = "国际象棋老师 · 局面讲解",
                        show_arrows: bool = True, theme: Theme = DEFAULT_THEME,
-                       layout: str = "horizontal") -> Image.Image:
+                       layout: str = "horizontal", comparison=None) -> Image.Image:
     """Lesson frame: 1280x720 (board left, text right) or 1080x1920 (board top,
     text/teacher below). Teacher + progress bar are drawn per frame by segment.py."""
     lay = get_layout(layout)
@@ -301,7 +312,12 @@ def render_lesson_base(seg, board_dict, seg_idx: int, total: int,
     draw_board(img, board_dict, lay.board_origin, lay.sq,
                highlights=seg.highlights,
                arrows=seg.arrows if show_arrows else (), theme=theme)
+    if comparison is not None:
+        draw_move_comparison(img, lay.board_origin, lay.sq, comparison, theme)
     d = ImageDraw.Draw(img)
+    notation = seg.notation
+    if comparison is not None:
+        notation = f"{notation} | {comparison.text}" if notation else comparison.text
 
     if lay.name == "vertical":
         px = lay.board_origin[0]
@@ -318,17 +334,17 @@ def render_lesson_base(seg, board_dict, seg_idx: int, total: int,
         for line in title_lines:
             d.text((px, y), line, font=title_font, fill=theme.ink)
             y += title_step
-        if seg.notation and seg.notation.strip():
+        if notation and notation.strip():
             y += 10
             nota_max_w = max_w - 36
             nota_font = font(CJK, 17)
             for size in (30, 27, 24, 21, 19, 17):
                 nota_font = font(CJK, size)
-                if d.textlength(seg.notation, font=nota_font) <= nota_max_w:
+                if d.textlength(notation, font=nota_font) <= nota_max_w:
                     break
-            nota_lines = ([seg.notation]
-                          if d.textlength(seg.notation, font=nota_font) <= nota_max_w
-                          else _wrap_tokens(d, seg.notation, nota_font, nota_max_w))
+            nota_lines = ([notation]
+                          if d.textlength(notation, font=nota_font) <= nota_max_w
+                          else _wrap_tokens(d, notation, nota_font, nota_max_w))
             line_step = nota_font.size + 12
             pill_w = min(max_w, max(d.textlength(ln, font=nota_font) for ln in nota_lines) + 36)
             pill_h = 16 + len(nota_lines) * line_step
@@ -364,16 +380,16 @@ def render_lesson_base(seg, board_dict, seg_idx: int, total: int,
         d.text((px, y), line, font=font(CJK_B, 40), fill=theme.ink)
         y += 52
     y += 6
-    if seg.notation and seg.notation.strip():
+    if notation and notation.strip():
         nota_max_w = LESSON_W - px - 64
         nota_font = font(CJK, 17)
         for size in (25, 23, 21, 19, 17):
             nota_font = font(CJK, size)
-            if d.textlength(seg.notation, font=nota_font) <= nota_max_w:
+            if d.textlength(notation, font=nota_font) <= nota_max_w:
                 break
-        nota_lines = ([seg.notation]
-                      if d.textlength(seg.notation, font=nota_font) <= nota_max_w
-                      else _wrap_tokens(d, seg.notation, nota_font, nota_max_w))
+        nota_lines = ([notation]
+                      if d.textlength(notation, font=nota_font) <= nota_max_w
+                      else _wrap_tokens(d, notation, nota_font, nota_max_w))
         line_step = nota_font.size + 12
         pill_w = min(LESSON_W - px - 36,
                      max(d.textlength(ln, font=nota_font) for ln in nota_lines) + 28)
@@ -403,16 +419,20 @@ def render_lesson_base(seg, board_dict, seg_idx: int, total: int,
 
 def render_board_only(board_dict, size: int = 720, highlights=(), arrows=(),
                       label: str = "", theme: Theme = DEFAULT_THEME,
-                      eval_score=None) -> Image.Image:
+                      eval_score=None, comparison=None,
+                      reserve_comparison: bool = False) -> Image.Image:
     """Square board-only frame (Layer 1), optional label band at the bottom
     and optional eval bar strip on the left. eval_score: EvalScore or
     (white_fraction, label) tuple for animated transitions."""
     band = 72 if label else 0
     bar_w = 44 if eval_score is not None else 0
-    img = Image.new("RGBA", (size + bar_w, size + band), theme.bg + (255,))
+    comparison_band = 64 if reserve_comparison or comparison is not None else 0
+    img = Image.new("RGBA", (size + bar_w, size + band + comparison_band), theme.bg + (255,))
     sq = size // 8
     draw_board(img, board_dict, (bar_w, 0), sq, highlights=highlights,
                arrows=arrows, theme=theme)
+    if comparison is not None:
+        draw_move_comparison(img, (bar_w, 0), sq, comparison, theme)
     if eval_score is not None:
         frac, lab = eval_score if isinstance(eval_score, tuple) else \
             (eval_score.win_prob, eval_score.label)
@@ -423,6 +443,23 @@ def render_board_only(board_dict, size: int = 720, highlights=(), arrows=(),
         while d.textlength(label, font=fnt) > size - 48 and fnt.size > 18:
             fnt = font(CJK_B, fnt.size - 2)
         d.text(((size + bar_w) // 2, size + band // 2), label, font=fnt, anchor="mm", fill=theme.ink)
+    if comparison is not None:
+        d = ImageDraw.Draw(img)
+        fnt = font(CJK, 22)
+        max_w = img.width - 40
+        while d.textlength(comparison.text, font=fnt) > max_w and fnt.size > 10:
+            fnt = font(CJK, fnt.size - 1)
+        lines = _wrap_tokens(d, comparison.text, fnt, max_w)
+        step = fnt.size + 4
+        chip_w = min(img.width - 16, max(d.textlength(ln, font=fnt) for ln in lines) + 24)
+        chip_h = min(comparison_band - 8, len(lines) * step + 12)
+        cx, cy = img.width // 2, size + band + comparison_band // 2
+        d.rounded_rectangle([cx - chip_w / 2, cy - chip_h / 2,
+                             cx + chip_w / 2, cy + chip_h / 2], 10, fill=theme.panel)
+        y = cy - (len(lines) - 1) * step / 2
+        for line in lines:
+            d.text((cx, y), line, font=fnt, anchor="mm", fill=(250, 248, 240))
+            y += step
     return img
 
 

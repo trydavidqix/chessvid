@@ -169,7 +169,8 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
                     voice: str = DEFAULT_VOICE_ZH, language: str = "zh",
                     use_tts: bool = True, audio_dir: str | None = None,
                     teacher: bool = True, eval_bar: bool = False,
-                    eval_depth: int = 16, layout: str = "horizontal") -> list[dict]:
+                    eval_depth: int = 16, layout: str = "horizontal",
+                    best_move_arrow: bool = False) -> list[dict]:
     """Render 1..N resolved segments into one MP4. Returns timeline entries
     [{title, notation, caption, start, end, duration}].
     audio_dir: reuse seg{i}.mp3 files from a previous render instead of TTS."""
@@ -218,7 +219,7 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
 
     # Engine scores per segment position (start + after each move), same depth.
     seg_scores = None
-    if eval_bar:
+    if eval_bar or best_move_arrow:
         from .eval import Evaluator
         cache = os.path.join(workdir, "eval-cache.json")
         seg_scores = []
@@ -229,16 +230,27 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
                     work.push_uci(mv.uci)
                     boards.append(work.copy())
                 seg_scores.append(ev.evaluate_positions(boards))
+    seg_comparisons = None
+    if best_move_arrow:
+        from .eval import compare_moves
+        seg_comparisons = [compare_moves(rs.start_board, [mv.uci for mv in rs.anim], scores)
+                           for rs, scores in zip(resolved, seg_scores)]
 
-    # Pre-render one base per move-step + final state; arrows only on final state.
+    # Pre-render each move-step and final state. Manual arrows stay on the final state;
+    # comparison bases show the legal alternatives only during the pre-move hold.
     seg_bases, seg_final_bases = [], []
     for si, rs in enumerate(resolved):
         board_dict = dict_from_board(rs.start_board)
         bases = []
-        for mv in (rs.anim or [None]):
-            bases.append((render_lesson_base(
-                rs.seg, board_dict, si, len(resolved), kicker=kicker,
-                show_arrows=not rs.anim, layout=lay.name), board_dict, mv))
+        for step, mv in enumerate(rs.anim or [None]):
+            base = render_lesson_base(rs.seg, board_dict, si, len(resolved), kicker=kicker,
+                                      show_arrows=not rs.anim, layout=lay.name)
+            comparison_base = None
+            if seg_comparisons and mv and seg_comparisons[si][step] is not None:
+                comparison_base = render_lesson_base(
+                    rs.seg, board_dict, si, len(resolved), kicker=kicker,
+                    show_arrows=False, layout=lay.name, comparison=seg_comparisons[si][step])
+            bases.append((base, board_dict, mv, comparison_base))
             if mv:
                 board_dict = apply_anim_to_dict(board_dict, mv)
         seg_bases.append(bases)
@@ -273,13 +285,14 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
             if step >= len(seg_bases[si]):
                 frame = seg_final_bases[si].copy()
             else:
-                base, board_dict, mv = seg_bases[si][step]
-                frame = base.copy()
+                base, board_dict, mv, comparison_base = seg_bases[si][step]
+                frame = (comparison_base if anim_prog is None and comparison_base is not None
+                         else base).copy()
                 if anim_prog is not None and mv:
                     draw_moving(frame, lay.board_origin, lay.sq,
                                 moving_pieces(board_dict, mv, anim_prog),
                                 highlights=rs.seg.highlights)
-            if seg_scores is not None:
+            if eval_bar:
                 scores = seg_scores[si]
                 if anim_prog is not None and step < len(scores) - 1:
                     a, b = scores[step], scores[step + 1]
